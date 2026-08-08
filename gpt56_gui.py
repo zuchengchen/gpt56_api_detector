@@ -14,6 +14,7 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+import tkinter.font as tkfont
 import webbrowser
 
 from gpt56_report_html import write_report_html
@@ -27,6 +28,86 @@ EFFORT_LABELS = {
     "xhigh": "超高档",
     "max": "最高档",
 }
+
+# 界面文字是中文，字体必须真的含有汉字字形。
+# Segoe UI / Consolas 在 Windows 上没问题，但 Linux 上可能由 WPS 等软件装入同名字体，
+# 这些副本不含汉字，Tk 仍会按名字匹配上，于是整个界面变成方块（乱码）。
+# 所以这里在运行时逐个试，选出第一个真正可用的。
+_HAN_SAMPLE = "低档中文测试"
+
+UI_FONT_CANDIDATES = (
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "Noto Sans CJK SC",
+    "Source Han Sans SC",
+    "WenQuanYi Micro Hei",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Droid Sans Fallback",
+    "SimHei",
+    "SimSun",
+    "Segoe UI",
+)
+
+MONO_FONT_CANDIDATES = (
+    "Sarasa Mono SC",
+    "Noto Sans Mono CJK SC",
+    "WenQuanYi Zen Hei Mono",
+    "Microsoft YaHei Mono",
+    "NSimSun",
+    "Consolas",
+)
+
+
+def _same_family(left: str, right: str) -> bool:
+    return left.strip().lower().replace("-", " ") == right.strip().lower().replace("-", " ")
+
+
+def _tk_knows_family(family: str) -> bool:
+    """Tk 是否认识这个字体名。
+
+    不能用字宽判断有没有汉字字形：X11 下 Xft 会在绘制时从别的字体补齐缺失字形，
+    所以一个完全不含汉字的字体（如 DejaVu Sans）测出来也是全角宽度。
+    字宽只反映 tk scaling（DPI），跟字形覆盖无关。
+    Tk 认不出名字时会静默退回 "fixed"，这一点是可靠的。
+    """
+    try:
+        probe = tkfont.Font(family=family, size=12)
+    except tk.TclError:
+        return False
+    return _same_family(probe.actual("family"), family)
+
+
+def _font_covers_han(family: str) -> bool:
+    """用 fontconfig 查这个字体自身是否真的含有汉字字形。
+
+    fc-list 的 charset 查询只匹配字体本身声明的覆盖范围，不含回退字体，
+    因此能识破 WPS 装进来的同名 Segoe UI / Consolas（它们没有汉字）。
+    查不到 fc-list（如 Windows）时返回 None，交给调用方决定。
+    """
+    try:
+        for char in _HAN_SAMPLE:
+            result = subprocess.run(
+                ["fc-list", f"{family}:charset={ord(char):04x}", "family"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if not result.stdout.strip():
+                return False
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _pick_font(candidates: tuple[str, ...], fallback: str) -> str:
+    """挑第一个 Tk 认识、且确实含汉字字形的字体。"""
+    usable = [f for f in candidates if _tk_knows_family(f)]
+    for family in usable:
+        if _font_covers_han(family) is not False:
+            return family
+    # fontconfig 说全都没有汉字：至少返回一个 Tk 认识的，比退回方块字体好
+    return usable[0] if usable else fallback
 
 
 class DetectorGUI:
@@ -61,7 +142,12 @@ class DetectorGUI:
         self.model_text = tk.StringVar(value="-")
         self.output_control_text = tk.StringVar(value="-")
 
-        self.root.option_add("*Font", "{Segoe UI} 12")
+        default_family = tkfont.nametofont("TkDefaultFont").actual("family")
+        self.ui_font = _pick_font(UI_FONT_CANDIDATES, default_family)
+        # 等宽候选都不含汉字时，宁可牺牲等宽也要保证日志里的中文可读
+        self.mono_font = _pick_font(MONO_FONT_CANDIDATES, self.ui_font)
+
+        self.root.option_add("*Font", f"{{{self.ui_font}}} 12")
         self._configure_style()
         self._build_ui()
         self._set_default_report()
@@ -86,18 +172,18 @@ class DetectorGUI:
             "TLabelframe.Label",
             "TSpinbox",
         ):
-            style.configure(widget_style, font=("Segoe UI", 12))
-        style.configure("Header.TLabel", background="#17242d", foreground="#ffffff", font=("Segoe UI", 20, "bold"))
-        style.configure("HeaderSub.TLabel", background="#17242d", foreground="#c9d3da", font=("Segoe UI", 12))
-        style.configure("Section.TLabel", background="#ffffff", foreground="#1d2935", font=("Segoe UI", 13, "bold"))
-        style.configure("Verdict.TLabel", font=("Segoe UI", 22, "bold"))
-        style.configure("Detail.TLabel", foreground="#53606d", font=("Segoe UI", 12))
-        style.configure("MetricTitle.TLabel", foreground="#66717e", font=("Segoe UI", 11))
-        style.configure("MetricValue.TLabel", font=("Segoe UI", 14, "bold"))
-        style.configure("Primary.TButton", font=("Segoe UI", 12, "bold"))
-        style.configure("Treeview", rowheight=30, font=("Segoe UI", 11))
-        style.configure("Treeview.Heading", font=("Segoe UI", 11, "bold"))
-        style.configure("TNotebook.Tab", padding=(12, 7), font=("Segoe UI", 11))
+            style.configure(widget_style, font=(self.ui_font, 12))
+        style.configure("Header.TLabel", background="#17242d", foreground="#ffffff", font=(self.ui_font, 20, "bold"))
+        style.configure("HeaderSub.TLabel", background="#17242d", foreground="#c9d3da", font=(self.ui_font, 12))
+        style.configure("Section.TLabel", background="#ffffff", foreground="#1d2935", font=(self.ui_font, 13, "bold"))
+        style.configure("Verdict.TLabel", font=(self.ui_font, 22, "bold"))
+        style.configure("Detail.TLabel", foreground="#53606d", font=(self.ui_font, 12))
+        style.configure("MetricTitle.TLabel", foreground="#66717e", font=(self.ui_font, 11))
+        style.configure("MetricValue.TLabel", font=(self.ui_font, 14, "bold"))
+        style.configure("Primary.TButton", font=(self.ui_font, 12, "bold"))
+        style.configure("Treeview", rowheight=30, font=(self.ui_font, 11))
+        style.configure("Treeview.Heading", font=(self.ui_font, 11, "bold"))
+        style.configure("TNotebook.Tab", padding=(12, 7), font=(self.ui_font, 11))
 
     def _build_ui(self) -> None:
         self.root.configure(background="#f3f5f7")
@@ -260,7 +346,7 @@ class DetectorGUI:
         notebook.add(log_tab, text="运行日志")
         self._build_status_tab(status_tab)
         self._build_report_tab(report_tab)
-        self.log = tk.Text(log_tab, wrap="word", font=("Consolas", 11), bg="#101820", fg="#e7edf2", insertbackground="#ffffff", relief="flat")
+        self.log = tk.Text(log_tab, wrap="word", font=(self.mono_font, 11), bg="#101820", fg="#e7edf2", insertbackground="#ffffff", relief="flat")
         self.log.pack(fill="both", expand=True)
         self.log.configure(state="disabled")
 
