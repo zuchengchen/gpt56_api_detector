@@ -1,0 +1,17 @@
+# 上游通过 GitHub 网页版上传文件，行尾在 CRLF/LF 之间反复切换。
+# 没有这个文件时，一次上游更新会让整份 .py 变成 100% 冲突。
+# 统一在仓库内以 LF 存储，合并时按此规范化比较。
+* text=auto
+
+*.py   text eol=lf
+*.md   text eol=lf
+*.sh   text eol=lf
+*.json text eol=lf
+*.txt  text eol=lf
+
+# Windows 批处理必须保留 CRLF，否则部分环境下无法执行
+*.bat  text eol=crlf
+
+*.zip  binary
+*.png  binary
+*.ico  binary

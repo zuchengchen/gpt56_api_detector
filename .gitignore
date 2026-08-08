@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 本地密钥与配置（绝不入库）
+.env
+.env.*
+*.key
+local_config.json
+
+# 探测运行产物
+probe-report-*.json
+probe-report-*.html
+monitor-*.json
+monitor-*.log
+*.log
+
+# 打包产物
+*.zip
